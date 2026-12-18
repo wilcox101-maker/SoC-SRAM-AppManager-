@@ -15,7 +15,7 @@ jobs:
         with:
           path: ~/.platformio
           key: pio-${{ hashFiles('platformio.ini') }}
-      - run: pip install platformio==6.1.19
+      - run: pip install platformio==6.2.0
       - name: Host unit tests
         run: pio test -e native
       - name: Build Cardputer ADV firmware
