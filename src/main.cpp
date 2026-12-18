@@ -7,11 +7,14 @@
 #include "AppManager.h"
 #include "EspHeapProbe.h"
 #include "EspRecovery.h"
+#include "EspReserveBank.h"
 #include "EspRadioDriver.h"
 #include "LeakMonitor.h"
 #include "MemoryGuard.h"
 #include "RadioManager.h"
 #include "Recovery.h"
+#include "ReserveBank.h"
+#include "memory_budget.h"
 
 namespace {
 
@@ -79,12 +82,17 @@ class RadioBenchApp : public appmgr::App {
 RadioBenchApp g_wifiBench("wifi", true);
 RadioBenchApp g_bleBench("ble", false);
 
-// Per-app arena, reserved at link time in .bss so the boot heap never has it
-// to fragment (design Parts A and C). Size is a starting value to measure.
-#ifndef APPMGR_ARENA_BYTES
-#define APPMGR_ARENA_BYTES (48 * 1024)
-#endif
+// Boot reservations, in .bss so the boot heap never has them to fragment.
+// Sizes, owners and sources: memory_budget.h (design Part A).
 alignas(16) uint8_t g_arenaMem[APPMGR_ARENA_BYTES];
+#if APPMGR_RADIO_BANK_BYTES > 0
+alignas(16) uint8_t g_radioBankMem[APPMGR_RADIO_BANK_BYTES];
+#define APPMGR_RADIO_BANK_PTR g_radioBankMem
+#else
+#define APPMGR_RADIO_BANK_PTR nullptr
+#endif
+appmgr::EspRegionAdder g_regionAdder;
+appmgr::ReserveBank g_radioBank(APPMGR_RADIO_BANK_PTR, APPMGR_RADIO_BANK_BYTES, g_regionAdder);
 appmgr::AppArena g_arena(g_arenaMem, sizeof g_arenaMem);
 appmgr::EspHeapProbe g_probe;
 appmgr::MemoryGuard g_guard(g_probe);
@@ -92,7 +100,7 @@ appmgr::AppManager g_apps(&g_guard, &g_arena);
 appmgr::LeakMonitor g_leaks(g_probe);
 appmgr::EspRadioDriver g_radioDriver;
 appmgr::RadioManager g_radios(g_radioDriver, g_probe);
-appmgr::RecoveryLadder g_ladder(g_apps, g_recovery);
+appmgr::RecoveryLadder g_ladder(g_apps, g_recovery, &g_radioBank);
 
 RadioBenchApp* benchByName(const char* n) {
   if (strcmp(n, g_wifiBench.name()) == 0) return &g_wifiBench;
@@ -124,8 +132,8 @@ void logRadio(appmgr::Radio r) {
 bool launch(RadioBenchApp* app) {
   logHeap("before-radio-on");
   const auto o = g_ladder.launch(app);
-  Serial.printf("[ladder] %s rung=%s first=%d last=%d\n", app->name(), appmgr::toString(o.rung),
-                static_cast<int>(o.first), static_cast<int>(o.last));
+  Serial.printf("[ladder] %s rung=%s first=%d last=%d bank=%s\n", app->name(), appmgr::toString(o.rung),
+                static_cast<int>(o.first), static_cast<int>(o.last), g_radioBank.released() ? "in-heap" : "held");
   if (o.last == appmgr::LaunchResult::Ok) {
     logHeap("after-radio-on");
     return true;
@@ -179,9 +187,21 @@ void setup() {
   M5Cardputer.Display.setRotation(1);
   M5Cardputer.Display.setTextSize(2);
   logHeap("after-display");
+  // Part A, Verify: each reservation's address and size, then the floors the
+  // shared heap must still meet. Under a floor: safe mode, never half-reserved.
+  Serial.printf("[budget] app-arena addr=%p bytes=%u\n", static_cast<void*>(g_arenaMem),
+                static_cast<unsigned>(sizeof g_arenaMem));
+  Serial.printf("[budget] radio-bank addr=%p bytes=%u\n", const_cast<void*>(g_radioBank.base()),
+                static_cast<unsigned>(g_radioBank.bytes()));
+  const auto bc = appmgr::checkBootBudget(g_probe);
+  Serial.printf("[budget] total=%u ceiling=%u free=%u dma_largest=%u %s\n",
+                static_cast<unsigned>(appmgr::budgetTotal(appmgr::kBudget, appmgr::kBudgetCount)),
+                static_cast<unsigned>(appmgr::kReserveCeiling), static_cast<unsigned>(bc.internalFree),
+                static_cast<unsigned>(bc.dmaLargest), bc.ok ? "ok" : "UNDER-FLOOR");
+  if (!bc.ok && mode != appmgr::BootMode::SafeMode) g_recovery.forceSafeMode();
   g_apps.setObserver(&g_leaks);
   // Safe mode: home screen with the numbers, radios never come up.
-  if (mode != appmgr::BootMode::SafeMode) g_apps.setRadios(&g_radios);
+  if (g_recovery.mode() != appmgr::BootMode::SafeMode) g_apps.setRadios(&g_radios);
   if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
     const auto& d = g_guard.lastDecision();
     M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
