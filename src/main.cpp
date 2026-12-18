@@ -1,0 +1,51 @@
+// Demo firmware for the Cardputer ADV: a home app on the AppManager stack
+// that shows internal heap numbers. Not part of the library.
+#include <M5Cardputer.h>
+#include <esp_heap_caps.h>
+
+#include "AppManager.h"
+
+namespace {
+
+class HomeApp : public appmgr::App {
+ public:
+  const char* name() const override { return "Home"; }
+  void onStart() override { draw(); }
+  void onResume() override { draw(); }
+  void tick() override {
+    if (millis() - last_ > 1000) draw();
+  }
+
+ private:
+  void draw() {
+    last_ = millis();
+    const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    auto& d = M5Cardputer.Display;
+    d.fillScreen(TFT_BLACK);
+    d.setCursor(0, 0);
+    d.printf("AppManager\n");
+    d.printf("free    %6u\n", static_cast<unsigned>(heap_caps_get_free_size(caps)));
+    d.printf("largest %6u\n", static_cast<unsigned>(heap_caps_get_largest_free_block(caps)));
+    d.printf("min     %6u\n", static_cast<unsigned>(heap_caps_get_minimum_free_size(caps)));
+    d.printf("dma lg  %6u\n", static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)));
+  }
+  uint32_t last_ = 0;
+};
+
+HomeApp g_home;
+appmgr::AppManager g_apps;
+
+}  // namespace
+
+void setup() {
+  auto cfg = M5.config();
+  M5Cardputer.begin(cfg, true);
+  M5Cardputer.Display.setRotation(1);
+  M5Cardputer.Display.setTextSize(2);
+  g_apps.push(&g_home);
+}
+
+void loop() {
+  M5Cardputer.update();
+  g_apps.tick();
+}
