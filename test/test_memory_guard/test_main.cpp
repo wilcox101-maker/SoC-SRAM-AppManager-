@@ -30,7 +30,7 @@ void test_refuses_when_free_under_floor_plus_need() {
   p.in = {30 * 1024, 30 * 1024};
   MemoryGuard g(p);
   AppManifest m;
-  m.arenaBytes = 10 * 1024;  // needs 24K floor + 10K = 34K
+  m.stackBytes = 10 * 1024;  // needs 24K floor + 10K = 34K
   TEST_ASSERT_FALSE(g.allow(m));
   TEST_ASSERT_EQUAL(static_cast<int>(RefuseReason::LowFree), static_cast<int>(g.lastDecision().reason));
   TEST_ASSERT_EQUAL(34 * 1024, g.lastDecision().needed);
@@ -52,7 +52,7 @@ void test_hysteresis_holds_until_resume_floor() {
   p.in = {30 * 1024, 30 * 1024};
   MemoryGuard g(p);
   AppManifest m;
-  m.arenaBytes = 10 * 1024;
+  m.stackBytes = 10 * 1024;
   TEST_ASSERT_FALSE(g.allow(m));
   TEST_ASSERT_TRUE(g.recovering());
 
@@ -90,6 +90,18 @@ void test_guard_plugs_into_app_manager() {
   TEST_ASSERT_EQUAL(1, g.refusals());
 }
 
+// The arena is a static block reserved at boot (memory_budget.h), so an
+// arena app must not be refused for shared heap it will never take.
+void test_arena_bytes_are_not_a_shared_heap_need() {
+  FakeProbe p;
+  p.in = {40 * 1024, 30 * 1024};  // below a 48 KiB arena, above the floors
+  MemoryGuard g(p);
+  AppManifest m;
+  m.arenaBytes = 48 * 1024;
+  TEST_ASSERT_TRUE(g.allow(m));
+  TEST_ASSERT_EQUAL(0, g.refusals());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_allows_small_app_with_plenty_free);
@@ -98,5 +110,6 @@ int main(int, char**) {
   RUN_TEST(test_hysteresis_holds_until_resume_floor);
   RUN_TEST(test_wifi_and_ble_gate_on_largest_dma_block);
   RUN_TEST(test_guard_plugs_into_app_manager);
+  RUN_TEST(test_arena_bytes_are_not_a_shared_heap_need);
   return UNITY_END();
 }

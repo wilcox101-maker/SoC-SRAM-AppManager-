@@ -185,8 +185,12 @@ LadderOutcome RecoveryLadder::launch(App* app) {
   if (m.arenaBytes > apps_.arenaCapacity()) return out;  // rung 6 territory
   if ((m.needsWifi || m.needsBle) && !apps_.hasRadios()) return out;
 
-  // Rung 2: give reservable banks back to the heap.
-  if (banks_ != nullptr && banks_->releaseBanks()) {
+  // Rung 2: give reservable banks back to the heap. One way until restart, so
+  // only for a refusal that more heap can fix: the guard said no, or a radio
+  // would not come up. A full stack or an arena held by a suspended app is
+  // rung 3's job; spending the bank on it would lose it for nothing.
+  const bool heapCanFix = r == LaunchResult::Refused || r == LaunchResult::RadioUnavailable;
+  if (heapCanFix && banks_ != nullptr && banks_->releaseBanks()) {
     out.last = r = apps_.push(app);
     if (r == LaunchResult::Ok) {
       out.rung = Rung::ReleasedBanks;

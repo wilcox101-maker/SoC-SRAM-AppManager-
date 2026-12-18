@@ -38,10 +38,14 @@ Decision MemoryGuard::check(const AppManifest& m) {
       return refuse(RefuseReason::RecoveringLargest, t_.resumeLargestBytes, in.largestBlock);
   }
 
-  const size_t needFree = t_.pauseFreeBytes + m.arenaBytes + m.stackBytes;
+  // The app arena is a static block reserved at boot (memory_budget.h), not
+  // shared heap, and AppManager::push already checks it against the arena's
+  // size. So arenaBytes is not a shared-heap need; only the app's own task
+  // stack and its biggest shared-heap allocation are.
+  const size_t needFree = t_.pauseFreeBytes + m.stackBytes;
   if (in.freeBytes < needFree) return refuse(RefuseReason::LowFree, needFree, in.freeBytes);
 
-  const size_t biggest = std::max<size_t>({m.arenaBytes, m.largestBlockBytes, m.stackBytes});
+  const size_t biggest = std::max<size_t>(m.largestBlockBytes, m.stackBytes);
   const size_t needLargest = t_.pauseLargestBytes + biggest;
   if (in.largestBlock < needLargest)
     return refuse(RefuseReason::Fragmented, needLargest, in.largestBlock);
