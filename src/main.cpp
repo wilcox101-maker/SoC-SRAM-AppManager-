@@ -41,11 +41,24 @@ appmgr::AppManager g_apps(&g_guard);
 
 }  // namespace
 
+void logHeap(const char* tag) {
+  const uint32_t in = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  Serial.printf("[heap] %s free=%u largest=%u min=%u dma_free=%u dma_largest=%u\n", tag,
+                static_cast<unsigned>(heap_caps_get_free_size(in)),
+                static_cast<unsigned>(heap_caps_get_largest_free_block(in)),
+                static_cast<unsigned>(heap_caps_get_minimum_free_size(in)),
+                static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+                static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)));
+}
+
 void setup() {
+  Serial.begin(115200);
+  logHeap("boot");
   auto cfg = M5.config();
   M5Cardputer.begin(cfg, true);
   M5Cardputer.Display.setRotation(1);
   M5Cardputer.Display.setTextSize(2);
+  logHeap("after-display");
   if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
     const auto& d = g_guard.lastDecision();
     M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
