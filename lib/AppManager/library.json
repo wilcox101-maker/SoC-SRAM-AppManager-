@@ -1,0 +1,8 @@
+{
+  "name": "AppManager",
+  "version": "0.1.0",
+  "description": "Stack-based app launcher and memory framework for ESP32/ESP32-S3 boards with little or no PSRAM.",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "flags": "-std=gnu++17" }
+}
