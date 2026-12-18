@@ -262,6 +262,34 @@ void test_rung3_frees_an_arena_held_by_a_suspended_app() {
   TEST_ASSERT_EQUAL_PTR(&wants, g.apps.top());
 }
 
+// The bank goes to the heap for good; a refusal that more heap can't fix
+// (arena held by a suspended app, full stack) must not spend it.
+void test_rung2_keeps_the_bank_for_an_arena_refusal() {
+  Rig g;
+  Banks banks(g.adm);
+  Plain holder("holder", 1024), wants("wants", 1024);
+  TEST_ASSERT_EQUAL(LaunchResult::Ok, g.apps.push(&holder));
+  RecoveryLadder ladder(g.apps, g.rv, &banks);
+  const auto o = ladder.launch(&wants);
+  TEST_ASSERT_EQUAL(Rung::UnwoundToHome, o.rung);
+  TEST_ASSERT_EQUAL(0, banks.calls);
+  TEST_ASSERT_TRUE(banks.have);
+}
+
+void test_rung2_keeps_the_bank_for_a_full_stack() {
+  Rig g;
+  Banks banks(g.adm);
+  Plain fill[AppManager::kMaxDepth - 1] = {Plain("f"), Plain("f"), Plain("f"), Plain("f"),
+                                            Plain("f"), Plain("f"), Plain("f")};
+  for (auto& f : fill) TEST_ASSERT_EQUAL(LaunchResult::Ok, g.apps.push(&f));
+  Plain a("a");
+  RecoveryLadder ladder(g.apps, g.rv, &banks);
+  const auto o = ladder.launch(&a);
+  TEST_ASSERT_EQUAL(LaunchResult::StackFull, o.first);
+  TEST_ASSERT_EQUAL(Rung::UnwoundToHome, o.rung);
+  TEST_ASSERT_EQUAL(0, banks.calls);
+}
+
 void test_rung4_restarts_once_then_refuses() {
   Rig g;
   Plain a("a");
@@ -352,6 +380,8 @@ int main(int, char**) {
   RUN_TEST(test_rung2_releasing_banks_lets_it_start);
   RUN_TEST(test_rung3_unwinds_to_home);
   RUN_TEST(test_rung3_frees_an_arena_held_by_a_suspended_app);
+  RUN_TEST(test_rung2_keeps_the_bank_for_an_arena_refusal);
+  RUN_TEST(test_rung2_keeps_the_bank_for_a_full_stack);
   RUN_TEST(test_rung4_restarts_once_then_refuses);
   RUN_TEST(test_no_restart_in_safe_mode);
   RUN_TEST(test_too_big_for_the_arena_is_refused_without_climbing);

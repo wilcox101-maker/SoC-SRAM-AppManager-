@@ -32,8 +32,13 @@ RadioResult RadioManager::acquire(Radio r) {
   RadioCycle c{};
   c.freeBeforeInit = probe_.internal().freeBytes;
   if (!driver_.init(r)) {
-    // Never leave a half-initialised driver behind.
-    driver_.deinit(r);
+    // Never leave a half-initialised driver behind; record whether the
+    // teardown worked so a stuck driver shows in the [radio] line.
+    c.deinitFailed = !driver_.deinit(r);
+    c.freeAfterDeinit = probe_.internal().freeBytes;
+    c.retained = static_cast<long>(c.freeBeforeInit) - static_cast<long>(c.freeAfterDeinit);
+    c.retainedTooMuch = c.retained > static_cast<long>(t_.deinitSlackBytes);
+    cycle_[i] = c;
     return RadioResult::InitFailed;
   }
   c.freeAfterInit = probe_.internal().freeBytes;

@@ -30,6 +30,7 @@ struct FakeDriver : RadioDriver {
   }
   bool deinit(Radio r) override {
     ++deinits[static_cast<int>(r)];
+    if (stuck) return false;  // like Arduino: a half-up driver it can't see
     if (halfUp) {
       p_.freeBytes += 3000;
       halfUp = false;
@@ -40,7 +41,7 @@ struct FakeDriver : RadioDriver {
   }
   FakeProbe& p_;
   size_t cost = 40000, keep = 0;
-  bool failInit = false, halfUp = false;
+  bool failInit = false, halfUp = false, stuck = false;
   bool up[2] = {};
   int inits[2] = {}, deinits[2] = {};
 };
@@ -95,6 +96,21 @@ void test_failed_init_is_fully_deinitialised() {
   TEST_ASSERT_FALSE(d.halfUp);
   TEST_ASSERT_EQUAL(200000, p.freeBytes);
   TEST_ASSERT_FALSE(rm.on(Radio::Wifi));
+}
+
+// arduino-esp32 3.3.13: a failed WiFi.mode()/BLEDevice::init() can leave the
+// driver half up where the library's own off call can't see it
+// (WiFiGeneric.cpp:715-718, BLEDevice.cpp:1084-1086). That must show.
+void test_failed_init_whose_teardown_fails_is_recorded() {
+  FakeProbe p;
+  FakeDriver d(p);
+  d.failInit = true;
+  d.stuck = true;
+  RadioManager rm(d, p);
+  TEST_ASSERT_EQUAL(RadioResult::InitFailed, rm.acquire(Radio::Wifi));
+  TEST_ASSERT_TRUE(rm.lastCycle(Radio::Wifi).deinitFailed);
+  TEST_ASSERT_EQUAL(3000, rm.lastCycle(Radio::Wifi).retained);
+  TEST_ASSERT_TRUE(rm.lastCycle(Radio::Wifi).retainedTooMuch);
 }
 
 void test_refcount_brings_radio_down_only_after_last_user() {
@@ -220,6 +236,7 @@ int main(int, char**) {
   RUN_TEST(test_low_dma_refuses_without_touching_driver);
   RUN_TEST(test_ble_needs_its_own_higher_floor);
   RUN_TEST(test_failed_init_is_fully_deinitialised);
+  RUN_TEST(test_failed_init_whose_teardown_fails_is_recorded);
   RUN_TEST(test_refcount_brings_radio_down_only_after_last_user);
   RUN_TEST(test_cycle_records_heap_and_clean_deinit);
   RUN_TEST(test_deinit_that_keeps_memory_is_flagged);
