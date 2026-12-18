@@ -5,6 +5,7 @@
 
 #include "AppManager.h"
 #include "EspHeapProbe.h"
+#include "LeakMonitor.h"
 #include "MemoryGuard.h"
 
 namespace {
@@ -38,6 +39,7 @@ HomeApp g_home;
 appmgr::EspHeapProbe g_probe;
 appmgr::MemoryGuard g_guard(g_probe);
 appmgr::AppManager g_apps(&g_guard);
+appmgr::LeakMonitor g_leaks(g_probe);
 
 }  // namespace
 
@@ -59,6 +61,7 @@ void setup() {
   M5Cardputer.Display.setRotation(1);
   M5Cardputer.Display.setTextSize(2);
   logHeap("after-display");
+  g_apps.setObserver(&g_leaks);
   if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
     const auto& d = g_guard.lastDecision();
     M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
