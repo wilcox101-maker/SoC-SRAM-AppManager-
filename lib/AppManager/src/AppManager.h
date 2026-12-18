@@ -55,6 +55,10 @@ class AppManager {
 
   App* top() const;
   size_t depth() const { return depth_; }
+  // 0 if no arena is set. The recovery ladder uses these to tell a refusal
+  // that a restart can fix from one it can't (design note Part F).
+  size_t arenaCapacity() const;
+  bool hasRadios() const { return radios_ != nullptr; }
   const ArenaEndReport& lastArenaReport() const { return lastArena_; }
 
  private:

@@ -85,6 +85,8 @@ void AppManager::tick() {
   if (depth_ > 0) stack_[depth_ - 1]->tick();
 }
 
+size_t AppManager::arenaCapacity() const { return arena_ != nullptr ? arena_->bytes() : 0; }
+
 App* AppManager::top() const { return depth_ > 0 ? stack_[depth_ - 1] : nullptr; }
 
 }  // namespace appmgr
