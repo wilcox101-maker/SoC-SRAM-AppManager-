@@ -3,6 +3,7 @@
 #include <M5Cardputer.h>
 #include <esp_heap_caps.h>
 
+#include "AppArena.h"
 #include "AppManager.h"
 #include "EspHeapProbe.h"
 #include "LeakMonitor.h"
@@ -36,9 +37,17 @@ class HomeApp : public appmgr::App {
 };
 
 HomeApp g_home;
+
+// Per-app arena, reserved at link time in .bss so the boot heap never has it
+// to fragment (design Parts A and C). Size is a starting value to measure.
+#ifndef APPMGR_ARENA_BYTES
+#define APPMGR_ARENA_BYTES (48 * 1024)
+#endif
+alignas(16) uint8_t g_arenaMem[APPMGR_ARENA_BYTES];
+appmgr::AppArena g_arena(g_arenaMem, sizeof g_arenaMem);
 appmgr::EspHeapProbe g_probe;
 appmgr::MemoryGuard g_guard(g_probe);
-appmgr::AppManager g_apps(&g_guard);
+appmgr::AppManager g_apps(&g_guard, &g_arena);
 appmgr::LeakMonitor g_leaks(g_probe);
 
 }  // namespace

@@ -6,6 +6,8 @@
 
 namespace appmgr {
 
+class AppArena;
+
 // What an app needs before it may start. Read by the admission check
 // (design note Part B) and by the arena (Part C). Values are bytes.
 struct AppManifest {
@@ -30,6 +32,13 @@ class App {
   virtual void onResume() {}  // the app above it was popped
   virtual void onStop() {}    // popped; must release everything it owns
   virtual void tick() {}      // called while on top of the stack
+
+  // The app's private arena while it runs, if its manifest asked for one.
+  AppArena* arena() const { return arena_; }
+
+ private:
+  friend class AppManager;
+  AppArena* arena_ = nullptr;
 };
 
 }  // namespace appmgr

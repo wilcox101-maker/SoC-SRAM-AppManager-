@@ -6,6 +6,7 @@
 #include <cstddef>
 
 #include "App.h"
+#include "AppArena.h"
 
 namespace appmgr {
 
@@ -13,6 +14,7 @@ enum class LaunchResult {
   Ok,
   StackFull,
   Refused,    // the admission check said no (design note Part B)
+  ArenaUnavailable,  // needs an arena, but none is set, it's in use, or too small
   NullApp,
 };
 
@@ -36,7 +38,7 @@ class AppManager {
  public:
   static constexpr size_t kMaxDepth = 8;
 
-  explicit AppManager(Admission* admission = nullptr);
+  explicit AppManager(Admission* admission = nullptr, AppArena* arena = nullptr);
 
   void setObserver(Observer* o) { observer_ = o; }
 
@@ -47,11 +49,14 @@ class AppManager {
 
   App* top() const;
   size_t depth() const { return depth_; }
+  const ArenaEndReport& lastArenaReport() const { return lastArena_; }
 
  private:
   Admission defaultAdmission_;
   Admission* admission_;
   Observer* observer_ = nullptr;
+  AppArena* arena_ = nullptr;
+  ArenaEndReport lastArena_{};
   std::array<App*, kMaxDepth> stack_{};
   size_t depth_ = 0;
 };
