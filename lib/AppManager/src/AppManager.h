@@ -24,11 +24,21 @@ class Admission {
   virtual bool allow(const AppManifest&) { return true; }
 };
 
+// Told about every launch and exit. LeakMonitor is one.
+class Observer {
+ public:
+  virtual ~Observer() = default;
+  virtual void beforeStart(const App&) {}
+  virtual void afterStop(const App&) {}
+};
+
 class AppManager {
  public:
   static constexpr size_t kMaxDepth = 8;
 
   explicit AppManager(Admission* admission = nullptr);
+
+  void setObserver(Observer* o) { observer_ = o; }
 
   LaunchResult push(App* app);
   // Pops the top app. The bottom (home) app is never popped.
@@ -41,6 +51,7 @@ class AppManager {
  private:
   Admission defaultAdmission_;
   Admission* admission_;
+  Observer* observer_ = nullptr;
   std::array<App*, kMaxDepth> stack_{};
   size_t depth_ = 0;
 };
