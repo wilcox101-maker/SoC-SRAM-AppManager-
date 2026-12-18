@@ -8,6 +8,8 @@
 #include "App.h"
 #include "AppArena.h"
 
+namespace appmgr { class RadioManager; }
+
 namespace appmgr {
 
 enum class LaunchResult {
@@ -15,6 +17,7 @@ enum class LaunchResult {
   StackFull,
   Refused,    // the admission check said no (design note Part B)
   ArenaUnavailable,  // needs an arena, but none is set, it's in use, or too small
+  RadioUnavailable,  // needs a radio, but none is set or it would not come up (Part D)
   NullApp,
 };
 
@@ -41,6 +44,9 @@ class AppManager {
   explicit AppManager(Admission* admission = nullptr, AppArena* arena = nullptr);
 
   void setObserver(Observer* o) { observer_ = o; }
+  // Radios are brought up before an app that needs them starts and taken
+  // down after the last such app stops (design note Part D).
+  void setRadios(RadioManager* r) { radios_ = r; }
 
   LaunchResult push(App* app);
   // Pops the top app. The bottom (home) app is never popped.
@@ -52,10 +58,16 @@ class AppManager {
   const ArenaEndReport& lastArenaReport() const { return lastArena_; }
 
  private:
+  bool acquireRadios(const AppManifest& m, uint8_t& held);
+  void releaseRadios(uint8_t held);
+
   Admission defaultAdmission_;
   Admission* admission_;
   Observer* observer_ = nullptr;
   AppArena* arena_ = nullptr;
+  RadioManager* radios_ = nullptr;
+  // Radios each stack level holds, as a bit mask (bit = Radio value).
+  std::array<uint8_t, kMaxDepth> held_{};
   ArenaEndReport lastArena_{};
   std::array<App*, kMaxDepth> stack_{};
   size_t depth_ = 0;

@@ -6,8 +6,10 @@
 #include "AppArena.h"
 #include "AppManager.h"
 #include "EspHeapProbe.h"
+#include "EspRadioDriver.h"
 #include "LeakMonitor.h"
 #include "MemoryGuard.h"
+#include "RadioManager.h"
 
 namespace {
 
@@ -38,6 +40,33 @@ class HomeApp : public appmgr::App {
 
 HomeApp g_home;
 
+// Bench app for the Validator: needs one radio and does nothing else, so
+// pushing and popping it is a clean radio on/off cycle (design note Part D).
+class RadioBenchApp : public appmgr::App {
+ public:
+  RadioBenchApp(const char* n, bool wifi) : n_(n), wifi_(wifi) {}
+  const char* name() const override { return n_; }
+  appmgr::AppManifest manifest() const override {
+    appmgr::AppManifest m;
+    m.needsWifi = wifi_;
+    m.needsBle = !wifi_;
+    return m;
+  }
+  void onStart() override {
+    auto& d = M5Cardputer.Display;
+    d.fillScreen(TFT_BLACK);
+    d.setCursor(0, 0);
+    d.printf("%s up\nany key: off\n", n_);
+  }
+
+ private:
+  const char* n_;
+  bool wifi_;
+};
+
+RadioBenchApp g_wifiBench("wifi", true);
+RadioBenchApp g_bleBench("ble", false);
+
 // Per-app arena, reserved at link time in .bss so the boot heap never has it
 // to fragment (design Parts A and C). Size is a starting value to measure.
 #ifndef APPMGR_ARENA_BYTES
@@ -49,6 +78,8 @@ appmgr::EspHeapProbe g_probe;
 appmgr::MemoryGuard g_guard(g_probe);
 appmgr::AppManager g_apps(&g_guard, &g_arena);
 appmgr::LeakMonitor g_leaks(g_probe);
+appmgr::EspRadioDriver g_radioDriver;
+appmgr::RadioManager g_radios(g_radioDriver, g_probe);
 
 }  // namespace
 
@@ -62,6 +93,40 @@ void logHeap(const char* tag) {
                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)));
 }
 
+void logRadio(appmgr::Radio r) {
+  const auto& c = g_radios.lastCycle(r);
+  Serial.printf("[radio] %s before=%u up=%u after=%u retained=%ld%s%s\n", appmgr::toString(r),
+                static_cast<unsigned>(c.freeBeforeInit), static_cast<unsigned>(c.freeAfterInit),
+                static_cast<unsigned>(c.freeAfterDeinit), c.retained,
+                c.retainedTooMuch ? " RETAINED" : "", c.deinitFailed ? " DEINIT-FAILED" : "");
+}
+
+// Home: 'w' brings Wi-Fi up, 'b' brings BLE up. In a bench app, any key pops
+// it and takes the radio down again.
+void handleKeys() {
+  if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) return;
+  if (g_apps.depth() > 1) {
+    const bool wifi = g_apps.top() == &g_wifiBench;
+    g_apps.pop();
+    logRadio(wifi ? appmgr::Radio::Wifi : appmgr::Radio::Ble);
+    logHeap("after-radio-off");
+    return;
+  }
+  RadioBenchApp* app = nullptr;
+  if (M5Cardputer.Keyboard.isKeyPressed('w')) app = &g_wifiBench;
+  if (M5Cardputer.Keyboard.isKeyPressed('b')) app = &g_bleBench;
+  if (app == nullptr) return;
+  logHeap("before-radio-on");
+  const auto r = g_apps.push(app);
+  if (r == appmgr::LaunchResult::Ok) {
+    logHeap("after-radio-on");
+  } else {
+    Serial.printf("[radio] %s refused: launch=%d guard=%s dma_largest=%u\n", app->name(), static_cast<int>(r),
+                  appmgr::toString(g_guard.lastDecision().reason),
+                  static_cast<unsigned>(g_radios.lastAvailableDma()));
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   logHeap("boot");
@@ -71,6 +136,7 @@ void setup() {
   M5Cardputer.Display.setTextSize(2);
   logHeap("after-display");
   g_apps.setObserver(&g_leaks);
+  g_apps.setRadios(&g_radios);
   if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
     const auto& d = g_guard.lastDecision();
     M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
@@ -80,5 +146,6 @@ void setup() {
 
 void loop() {
   M5Cardputer.update();
+  handleKeys();
   g_apps.tick();
 }
