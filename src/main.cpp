@@ -4,6 +4,8 @@
 #include <esp_heap_caps.h>
 
 #include "AppManager.h"
+#include "EspHeapProbe.h"
+#include "MemoryGuard.h"
 
 namespace {
 
@@ -33,7 +35,9 @@ class HomeApp : public appmgr::App {
 };
 
 HomeApp g_home;
-appmgr::AppManager g_apps;
+appmgr::EspHeapProbe g_probe;
+appmgr::MemoryGuard g_guard(g_probe);
+appmgr::AppManager g_apps(&g_guard);
 
 }  // namespace
 
@@ -42,7 +46,11 @@ void setup() {
   M5Cardputer.begin(cfg, true);
   M5Cardputer.Display.setRotation(1);
   M5Cardputer.Display.setTextSize(2);
-  g_apps.push(&g_home);
+  if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
+    const auto& d = g_guard.lastDecision();
+    M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
+                               static_cast<unsigned>(d.needed), static_cast<unsigned>(d.available));
+  }
 }
 
 void loop() {
