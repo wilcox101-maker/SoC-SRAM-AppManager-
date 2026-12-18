@@ -6,12 +6,20 @@
 #include "AppArena.h"
 #include "AppManager.h"
 #include "EspHeapProbe.h"
+#include "EspRecovery.h"
 #include "EspRadioDriver.h"
 #include "LeakMonitor.h"
 #include "MemoryGuard.h"
 #include "RadioManager.h"
+#include "Recovery.h"
 
 namespace {
+
+// Recovery record in RTC memory: kept over a restart or a panic, not over
+// power-on (design Part F; ESP-IDF esp_attr.h:101-103).
+RTC_NOINIT_ATTR appmgr::RecoveryRecord g_record;
+appmgr::EspRestarter g_restarter;
+appmgr::Recovery g_recovery(g_record, g_restarter);
 
 class HomeApp : public appmgr::App {
  public:
@@ -34,6 +42,10 @@ class HomeApp : public appmgr::App {
     d.printf("largest %6u\n", static_cast<unsigned>(heap_caps_get_largest_free_block(caps)));
     d.printf("min     %6u\n", static_cast<unsigned>(heap_caps_get_minimum_free_size(caps)));
     d.printf("dma lg  %6u\n", static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)));
+    if (g_recovery.mode() == appmgr::BootMode::SafeMode)
+      d.printf("SAFE MODE bad=%u\n", static_cast<unsigned>(g_recovery.badBoots()));
+    else
+      d.printf("%s bad=%u\n", appmgr::toString(g_recovery.cause()), static_cast<unsigned>(g_recovery.badBoots()));
   }
   uint32_t last_ = 0;
 };
@@ -80,6 +92,13 @@ appmgr::AppManager g_apps(&g_guard, &g_arena);
 appmgr::LeakMonitor g_leaks(g_probe);
 appmgr::EspRadioDriver g_radioDriver;
 appmgr::RadioManager g_radios(g_radioDriver, g_probe);
+appmgr::RecoveryLadder g_ladder(g_apps, g_recovery);
+
+RadioBenchApp* benchByName(const char* n) {
+  if (strcmp(n, g_wifiBench.name()) == 0) return &g_wifiBench;
+  if (strcmp(n, g_bleBench.name()) == 0) return &g_bleBench;
+  return nullptr;
+}
 
 }  // namespace
 
@@ -101,8 +120,25 @@ void logRadio(appmgr::Radio r) {
                 c.retainedTooMuch ? " RETAINED" : "", c.deinitFailed ? " DEINIT-FAILED" : "");
 }
 
+// Launches through the recovery ladder and logs which rung it took.
+bool launch(RadioBenchApp* app) {
+  logHeap("before-radio-on");
+  const auto o = g_ladder.launch(app);
+  Serial.printf("[ladder] %s rung=%s first=%d last=%d\n", app->name(), appmgr::toString(o.rung),
+                static_cast<int>(o.first), static_cast<int>(o.last));
+  if (o.last == appmgr::LaunchResult::Ok) {
+    logHeap("after-radio-on");
+    return true;
+  }
+  Serial.printf("[radio] %s refused: launch=%d guard=%s dma_largest=%u\n", app->name(), static_cast<int>(o.last),
+                appmgr::toString(g_guard.lastDecision().reason), static_cast<unsigned>(g_radios.lastAvailableDma()));
+  return false;
+}
+
 // Home: 'w' brings Wi-Fi up, 'b' brings BLE up. In a bench app, any key pops
-// it and takes the radio down again.
+// it and takes the radio down again. Bench keys for the recovery ladder
+// (Part F): 'r' restarts on purpose (boot mode "resumed"); 'p' panics on
+// purpose (three in a row inside a minute give safe mode).
 void handleKeys() {
   if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) return;
   if (g_apps.depth() > 1) {
@@ -112,23 +148,31 @@ void handleKeys() {
     logHeap("after-radio-off");
     return;
   }
+  if (M5Cardputer.Keyboard.isKeyPressed('r')) {
+    Serial.println("[recovery] restart on purpose");
+    Serial.flush();
+    g_recovery.requestRestart(appmgr::RestartReason::User);
+    return;
+  }
+  if (M5Cardputer.Keyboard.isKeyPressed('p')) {
+    Serial.println("[recovery] panic on purpose");
+    Serial.flush();
+    abort();
+  }
   RadioBenchApp* app = nullptr;
   if (M5Cardputer.Keyboard.isKeyPressed('w')) app = &g_wifiBench;
   if (M5Cardputer.Keyboard.isKeyPressed('b')) app = &g_bleBench;
-  if (app == nullptr) return;
-  logHeap("before-radio-on");
-  const auto r = g_apps.push(app);
-  if (r == appmgr::LaunchResult::Ok) {
-    logHeap("after-radio-on");
-  } else {
-    Serial.printf("[radio] %s refused: launch=%d guard=%s dma_largest=%u\n", app->name(), static_cast<int>(r),
-                  appmgr::toString(g_guard.lastDecision().reason),
-                  static_cast<unsigned>(g_radios.lastAvailableDma()));
-  }
+  if (app != nullptr) launch(app);
 }
 
 void setup() {
+  // First, before anything can crash: count this boot (Part F).
+  const auto mode = g_recovery.onBoot(appmgr::resetCauseFromEsp(esp_reset_reason()));
   Serial.begin(115200);
+  Serial.printf("[recovery] cause=%s mode=%s bad_boots=%u reason=%s pending=%s\n",
+                appmgr::toString(g_recovery.cause()), appmgr::toString(mode),
+                static_cast<unsigned>(g_recovery.badBoots()), appmgr::toString(g_recovery.restartReason()),
+                g_recovery.pendingApp()[0] != '\0' ? g_recovery.pendingApp() : "-");
   logHeap("boot");
   auto cfg = M5.config();
   M5Cardputer.begin(cfg, true);
@@ -136,15 +180,23 @@ void setup() {
   M5Cardputer.Display.setTextSize(2);
   logHeap("after-display");
   g_apps.setObserver(&g_leaks);
-  g_apps.setRadios(&g_radios);
+  // Safe mode: home screen with the numbers, radios never come up.
+  if (mode != appmgr::BootMode::SafeMode) g_apps.setRadios(&g_radios);
   if (g_apps.push(&g_home) != appmgr::LaunchResult::Ok) {
     const auto& d = g_guard.lastDecision();
     M5Cardputer.Display.printf("Refused: %s\nneed %u have %u\n", appmgr::toString(d.reason),
                                static_cast<unsigned>(d.needed), static_cast<unsigned>(d.available));
+    return;
+  }
+  // Rung 4 came back: start the app that asked for the restart, once.
+  if (RadioBenchApp* app = benchByName(g_recovery.pendingApp())) {
+    g_recovery.clearPendingApp();
+    launch(app);
   }
 }
 
 void loop() {
+  g_recovery.tick(millis());
   M5Cardputer.update();
   handleKeys();
   g_apps.tick();
