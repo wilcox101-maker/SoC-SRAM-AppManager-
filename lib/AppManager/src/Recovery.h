@@ -112,6 +112,12 @@ class Recovery {
   // On the device this does not return. Returns false (no restart) if the
   // name does not fit, or this boot already was a restart for the same app.
   bool requestRestart(RestartReason reason, const char* app = nullptr);
+  // Part A: the boot reservations left the heap under its floors. Safe mode
+  // for this boot only; the bad-boot count is not changed.
+  void forceSafeMode() {
+    mode_ = BootMode::SafeMode;
+    pending_[0] = '\0';
+  }
 
   BootMode mode() const { return mode_; }
   ResetCause cause() const { return cause_; }
